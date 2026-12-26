@@ -587,6 +587,80 @@ const archive = (() => {
   if (window.RTEU) RTEU.init({ key: 'diyaliz', version: VER, date: VDATE, tools: '.sidefoot', view: '#view', rem: true, press: '.mod,.btn,.navbtn,.modcard', cards: '.calc,.modcard', reset: false, enter: false });
   window.addEventListener('hashchange', () => { const h = (location.hash || '').replace('#', ''); if (h && h !== cur.route) go(h); });
   go((location.hash || '').replace('#', '') || 'home');
-  if ('serviceWorker' in navigator && location.protocol === 'https:') { navigator.serviceWorker.register('sw.js').catch(() => { }); }
+;(()=>{
+ if(!('serviceWorker' in navigator)||!window.isSecureContext||location.protocol==='file:')return;
+ const swApi=navigator.serviceWorker;
+ const status=document.getElementById('sw-state');
+ let current=swApi.controller,reg,ready=false,checking=false,box,manual=false;
+ const note=t=>{if(status)status.textContent=t};
+ const watched=new WeakSet();
+ function show(text,label,action){
+   box?.remove();
+   box=document.createElement('div');
+   box.setAttribute('role','status');
+   box.style.cssText='position:fixed;z-index:2147483600;bottom:calc(12px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(440px,94vw);box-sizing:border-box;border-radius:16px;background:#11374a;color:white;box-shadow:0 6px 28px #0004;padding:16px;font:15px/1.45 system-ui;text-align:left';
+   const msg=document.createElement('div');msg.textContent=text;box.append(msg);
+   function add(title,fn){
+     const b=document.createElement('button');b.type='button';b.textContent=title;
+     b.style.cssText='display:inline-block;width:auto;margin:10px 8px 0 0;border-radius:10px;border:1px solid #aad8de;padding:10px 14px;background:#efffff;color:#103345;font:600 15px system-ui';b.onclick=fn;box.append(b)
+   }
+   if(action)add(label,action);
+   add(action?'Daha sonra':'Kapat',()=>{box.remove();box=null});
+   document.body.append(box);
+ }
+ function offer(){
+   if(ready)show('Güncelleme etkin. Bu ekrandaki çalışmalarınızı kaydettikten sonra yenileyin.','Yenile',apply);
+   else if(reg?.waiting&&current)show('Yeni sürüm hazır. Güncellemeden önce açık formları kaydedin.','Güncelle',apply);
+ }
+ async function apply(){
+   if(!confirm('Bu uygulamanın tüm sekmelerinde çalışmanızı kaydettiniz mi? Yenileme sırasında kaydedilmemiş girişler silinebilir.'))return;
+   try{
+     await Promise.resolve();
+     if(unsaved||blocked)throw Error();
+   }catch{show('Kayıt tamamlanmadı. Güncelleme durduruldu. Önce kayıt sorununu giderin.','Tekrar dene',apply);return}
+   if(ready){location.reload();return}
+   const w=reg.waiting;
+   if(!w){offer();return}
+   show('Güncelleme etkinleştiriliyor. Bu ekran kendiliğinden kapanmayacak.');
+   try{w.postMessage('skip')}catch{offer()}
+ }
+ swApi.addEventListener('controllerchange',()=>{
+   const next=swApi.controller;
+   if(!next||current===next)return;
+   if(current)ready=true;
+   current=next;offer();
+ });
+ function watch(w){
+   if(!w||watched.has(w))return;
+   watched.add(w);
+   w.addEventListener('statechange',()=>{
+     if(w.state==='installed')offer();
+     if(w.state==='redundant'&&manual&&!reg.waiting&&!ready)show('Yeni sürüm indirilemedi. Bağlantınızı kontrol edin.');
+   })
+ }
+ async function check(user=false){
+   if(!reg||checking)return;
+   if(ready||reg.waiting){offer();return}
+   checking=true;manual=user;
+   try{
+     await reg.update();watch(reg.installing);
+     if(ready||reg.waiting)offer();
+     else if(user)show(reg.installing?'Dosyalar indiriliyor.':'Bekleyen güncelleme bulunamadı.');
+   }catch{if(user)show('Güncelleme denetlenemedi. Bağlantınızı kontrol edin.')}
+   finally{checking=false}
+ }
+ const btn=document.getElementById('reloadBtn');
+ if(btn)btn.onclick=()=>reg?check(true):show('Güncelleme hizmeti henüz hazır değil.');
+ swApi.register('sw.js',{updateViaCache:'none'}).then(r=>{
+   reg=r;note('Çevrimdışı dosyalar denetleniyor…');
+   swApi.ready.then(()=>note('Çevrimdışı hizmet etkin.'));
+   r.addEventListener('updatefound',()=>watch(r.installing));
+   watch(r.installing);offer();
+   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')check()});
+   window.addEventListener('online',()=>check());
+   if(!r.installing&&!r.waiting)check();
+ }).catch(()=>note('Çevrimdışı önbellek kurulamadı.'));
+})();
+
   window.__DRAPP = { state: () => S, go: go, demo: demo, patientItems: patientItems, allSheets: allSheets };
 })();
