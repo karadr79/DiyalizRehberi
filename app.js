@@ -65,8 +65,57 @@ const archive = (() => {
 
   /* ---------------- Veri ---------------- */
   let S = { patients: [] }, storageOK = true, TMP = {}, cur = { route: 'home' }, saveT;
-  function load() { try { const r = localStorage.getItem(KEY); if (r) S = JSON.parse(r); } catch (e) { storageOK = false; } if (!S || !Array.isArray(S.patients)) S = { patients: [] }; }
-  function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); storageOK = true; } catch (e) { storageOK = false; } }, 200); }
+  let baseline=null, blocked=false, unsaved=false;
+  function issue(message){
+    storageOK=false;
+    let notice=document.getElementById('diskIssue');
+    if(!notice){
+      notice=document.createElement('div');notice.id='diskIssue';
+      notice.setAttribute('role','alert');
+      notice.style.cssText='position:fixed;bottom:8px;left:5%;right:5%;z-index:99999;padding:12px;background:#842732;color:white;border-radius:12px;text-align:center;font:600 15px system-ui';
+      document.body.append(notice);
+    }
+    notice.textContent=message;
+  }
+  function load(){
+    try{
+      baseline=localStorage.getItem(KEY);
+      if(baseline!==null){
+        const raw=JSON.parse(baseline);
+        if(!raw||!Array.isArray(raw.patients))throw Error();
+        archive.ids(raw.patients);
+        if(raw.patients.some(p=>!['HD','PD'].includes(p.mod)||!p.visits||typeof p.visits!=='object'||Array.isArray(p.visits)))throw Error();
+        S=raw;
+      }
+    }catch{
+      blocked=true;issue('Kayıt alanı okunamadı. Eski verinin üzerine yazma durduruldu. Yeni kayıt girmeyin.');
+    }
+  }
+  function save(){
+    unsaved=true;
+    if(blocked)return false;
+    try{
+      if(localStorage.getItem(KEY)!==baseline){
+        blocked=true;
+        issue('Kayıt başka bir sekmede değişti. Bu sekmenin değişiklikleri kaydedilmedi. Kapatmadan önce şifreli yedek alın.');
+        return false;
+      }
+      const encoded=JSON.stringify(S);
+      localStorage.setItem(KEY,encoded);baseline=encoded;
+      storageOK=true;unsaved=false;document.getElementById('diskIssue')?.remove();
+      return true;
+    }catch{
+      issue('Son değişiklikler kaydedilemedi. Sekmeyi kapatmadan Veri ve yedek bölümünden şifreli yedek alın.');
+      return false;
+    }
+  }
+  window.addEventListener('beforeunload',e=>{if(unsaved){e.preventDefault();e.returnValue=''}});
+  window.addEventListener('storage',e=>{
+    if((e.key===KEY||e.key===null)&&!blocked){
+      blocked=true;
+      issue('Başka sekme kayıtları değiştirdi. Bu sekmede yazma durduruldu. Kaydedilmemiş değişiklik varsa şifreli yedek alın.');
+    }
+  });
   const byMod = m => S.patients.filter(p => p.mod === m).sort((a, b) => String(a.kod).localeCompare(String(b.kod), 'tr', { numeric: true }));
   const getP = id => id && id[0] === '_' ? TMP[id.slice(1)] : S.patients.find(p => p.id === id);
   const lastAy = p => { const m = D.sortedMonths(p); return m.length ? m[m.length - 1] : null; };
@@ -454,7 +503,7 @@ const archive = (() => {
     c.visits[n] = Object.assign({}, rPD, ENFD, { esi: 'Yalnız kızarıklık / kabuklanma', profil: 'Yok', pSay: 1, kFonk: 'Normal', kBag: 'Yok', s136V: 2, s136H: 4, s136N: 2, s227V: 2, s227H: 4, s227N: 1, s386V: 2, s386H: 8, s386N: 1, dVol: 9.4, dUre: 108, pUre: 132, uUre: 480, dKre: 6.0, pKre: 9.6, uKre: 40, idrar: 450, pet: 0.84, petUF: 340, kilo: 66.8, uf: 350, S: 152, D: 94, odem: '+', hb: 10.2, ferritin: 140, tsat: 18, npcr: 0.9, mis: 8, ons: 'Yok', ca: 8.6, p: 5.6, alb: 3.2, pth: 420, k: 3.3, hco3: 21, d25: 14, esa: 'Darbepoetin alfa', esaDoz: 30, demir: 'Yok', caBag: 'Kalsiyum karbonat', caBagEl: 800, nonCa: 'Yok', vitD: 'Yok', kalsim: 'Yok', natD: 'Yok', pthUst: 65 });
     const d = { id: id(), mod: 'PD', kod: 'ÖRNEK-PD-02', cins: 'Erkek', dogum: 1982, boy: 176, basla: mAgo(5), dm: 'Yok', nakil: 'Bekleme listesinde', visits: {} };
     d.visits[n] = { tip: 'APD', s136V: 5, s136H: 1.5, s136N: 2, s227V: 2.5, s227H: 1.5, s227N: 1, sikoV: 2, sikoH: 14, sikoN: 1, gunduz: 2, gece: 9, hedef: 78, furo: 250, raas: 'ARB', ahSayi: 1, ktvlab: 2.1, idrar: 1200, pet: 0.66, kilo: 78.4, uf: 900, S: 128, D: 78, odem: 'Yok', hb: 11.6, ferritin: 320, tsat: 28, ca: 9.0, p: 4.8, alb: 3.9, pth: 260, k: 4.4, hco3: 25, esa: 'Yok', demir: 'Yok', caBag: 'Yok', nonCa: 'Sevelamer', vitD: 'Yok', kalsim: 'Yok', pthUst: 65 };
-    S.patients.push(a, b, c, d); save();
+    S.patients.push(a, b, c, d); return save();
   }
 
   /* ---------------- Olaylar ---------------- */
@@ -473,9 +522,12 @@ const archive = (() => {
     else if (act === 'expTrend') exportTrend();
     else if (act === 'expKpi') exportKpi(b.dataset.mod, b.dataset.ay);
     else if (act === 'qreset') { delete TMP[b.dataset.mod]; go('hizli/' + b.dataset.mod); }
-    else if (act === 'psave') { const m = b.dataset.mod, id = b.dataset.id; let q = id ? getP(id) : { id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), mod: m, visits: {} };
+    else if (act === 'psave') { const m = b.dataset.mod, id = b.dataset.id; let q = id ? {...getP(id)} : { id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), mod: m, visits: {} };
       $$('#pform [data-pf]').forEach(el => { const k = el.dataset.pf, val = el.value.trim(); if (val === '') delete q[k]; else q[k] = val; });
-      if (!q.kod) { DA.toast('Hasta kodu girin'); return; } if (!id) S.patients.push(q); save(); go('p/' + q.id); }
+      if (!q.kod) { DA.toast('Hasta kodu girin'); return; } if(S.patients.some(other=>other.id!==q.id&&String(other.kod||'').trim().toLocaleUpperCase('tr')===q.kod.toLocaleUpperCase('tr'))){DA.toast('Bu hasta kodu zaten kayıtlı. Lütfen farklı bir kod girin.');return}
+      if(!id) S.patients.push(q);else Object.assign(getP(id),q);
+      if(id) S.patients=S.patients.map(o=>o.id===id?q:o);
+      save();go('p/'+q.id); }
     else if (act === 'pdel') { if (!arm(b)) return; const q = getP(b.dataset.id); S.patients = S.patients.filter(x => x !== q); save(); go('list/' + q.mod); }
     else if (act === 'expAll') { if (!S.patients.length) { DA.toast('Aktarılacak kayıt yok'); return; } saveBytes(DA.sheets(allSheets()), stampName('DiyalizRehberi_TumVeri', 'xlsx'), XLSX); }
     else if (act === 'expRules') saveBytes(DA.sheets(ruleSheets()), stampName('DiyalizRehberi_KuralTablosu', 'xlsx'), XLSX);
@@ -496,9 +548,9 @@ const archive = (() => {
           }
           if(!confirm(d.data.patients.length+' kayıt boş hedefe yüklensin mi?'))return;
           const current=localStorage.getItem(KEY);
-          if(S.patients.length||(current&&JSON.parse(current).patients.length!==0))throw Error();
+          if(blocked||unsaved||current!==baseline||S.patients.length||(current&&JSON.parse(current).patients.length!==0))throw Error();
           const next={patients:d.data.patients};
-          localStorage.setItem(KEY,JSON.stringify(next));
+          const encoded=JSON.stringify(next);localStorage.setItem(KEY,encoded);baseline=encoded;
           clearTimeout(saveT);S=next;go('veri');DA.toast('Aktarım tamamlandı.');
         }catch{DA.toast('İşlem tamamlanamadı. Dosya, parola, depolama ve hedefi denetleyin.')}
       })();
@@ -506,7 +558,7 @@ const archive = (() => {
 
 
 
-    else if (act === 'demo') { demo(); DA.toast('Örnek hastalar eklendi'); go('home'); }
+    else if (act === 'demo') { if(S.patients.length){DA.toast('Örnekler yalnızca boş listeye eklenebilir.');return}if(demo())DA.toast('Örnek hastalar eklendi'); go('home'); }
     else if (act === 'wipe') { if (!arm(b)) return; S = { patients: [] }; save(); go('veri'); }
     else if (act === 'yjump') { const el = document.getElementById(b.dataset.id); if (el) { el.open = true; el.scrollIntoView({ block: 'start', behavior: 'smooth' }); if (window.RTEU) RTEU.focus(el); } }
   });
