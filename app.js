@@ -508,6 +508,40 @@ const archive = (() => {
 
   /* ---------------- Olaylar ---------------- */
   function arm(btn, txt) { if (btn.dataset.armed) return true; btn.dataset.armed = '1'; btn.dataset.old = btn.textContent; btn.textContent = txt || 'Emin misiniz? Yeniden basın'; setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = btn.dataset.old; } }, 4000); return false; }
+function startRecordView(boot){
+  const body=document.body;
+  const name="clinical-editor:diyaliz-rehberi-v1";
+  const blocked=(message)=>{
+    const panel=document.createElement('section');
+    panel.setAttribute('role','alert');
+    panel.setAttribute('data-record-guard','true');
+    panel.style.cssText='position:fixed;inset:0;z-index:2147483647;overflow:auto;background:#eef4f6;color:#173448;padding:10vh 6vw;font:17px/1.6 system-ui';
+    const content=document.createElement('div');
+    content.style.cssText='max-width:460px;margin:auto;padding:24px;border-radius:20px;background:white;border-top:5px solid #08746f';
+    const h=document.createElement('strong');h.textContent='Diyaliz Rehberi';
+    const p=document.createElement('p');p.textContent=message;
+    const retry=document.createElement('button');retry.type='button';retry.textContent='Yeniden dene';
+    retry.style.cssText='background:#08635e;color:white;font:600 16px system-ui;border:0;border-radius:10px;padding:13px 18px;cursor:pointer';
+    retry.onclick=()=>location.reload();
+    content.append(h,p,retry);panel.append(content);body.replaceChildren(panel);body.inert=false;retry.focus();
+  };
+  body.inert=true;
+  const run=async()=>{try{await boot();body.inert=false}catch{
+    blocked('Uygulama başlatılamadı. Tarayıcı verilerini silmeden bağlantıyı ve depolama izinlerini kontrol edin.');
+  }};
+  const unsupported=()=>{
+    if(confirm('Tarayıcı tek sekme korumasını desteklemiyor. Bu uygulamanın diğer tüm ekranlarını kapattınız mı?'))return run();
+    blocked('Diğer ekranları kapatın ve tek sekme korumasını destekleyen bir tarayıcıda yeniden deneyin.');
+  };
+  if(!navigator.locks?.request){unsupported();return}
+  navigator.locks.request(name,{mode:'exclusive',ifAvailable:true},async lock=>{
+    if(!lock){blocked('Uygulama başka bir ekranda açık. Kayıtların üzerine yazılmasını önlemek için bu ekran durduruldu. Diğer ekranda çalışmanızı kaydedip o ekranı kapatın.');return}
+    await run();
+    // Keep the lease through async saves. The browser releases it on document destruction.
+    await new Promise(()=>{});
+  }).catch(()=>blocked('Tek sekme koruması başlatılamadı. Açık ekranları ve tarayıcı izinlerini kontrol edin.'));
+}
+  startRecordView(()=>{
   document.addEventListener('click', e => {
     const g = e.target.closest('[data-go]'); if (g) { e.preventDefault(); go(g.dataset.go); return; }
     const b = e.target.closest('[data-act]'); if (!b) return; const act = b.dataset.act, p = cur.p, ay = cur.ay;
@@ -663,4 +697,5 @@ const archive = (() => {
 })();
 
   window.__DRAPP = { state: () => S, go: go, demo: demo, patientItems: patientItems, allSheets: allSheets };
+  });
 })();
