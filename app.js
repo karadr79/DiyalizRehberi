@@ -1,6 +1,58 @@
 /* Diyaliz Rehberi · arayüz. Hasta verisi yalnız bu cihazda (localStorage) tutulur; hiçbir veri sunucuya gönderilmez. */
 (function () {
   'use strict';
+// Version 1: 4-byte magic, 16-byte salt, 12-byte IV, authenticated ciphertext.
+const archive = (() => {
+  const enc = new TextEncoder(), magic = enc.encode('KYP1'), max = 64*1024*1024;
+  async function key(pass,salt){
+    if(typeof pass!=='string'||pass.length<14) throw Error('Parola en az 14 karakter olmalı.');
+    const base=await crypto.subtle.importKey('raw',enc.encode(pass),'PBKDF2',false,['deriveKey']);
+    return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+  }
+  async function seal(data,pass){
+    const raw=enc.encode(JSON.stringify(data));
+    if(raw.length+48>max) throw Error('Yedek boyutu sınırı aşıldı.');
+    const salt=crypto.getRandomValues(new Uint8Array(16)), iv=crypto.getRandomValues(new Uint8Array(12));
+    const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:magic},await key(pass,salt),raw);
+    return new Blob([magic,salt,iv,encrypted],{type:'application/octet-stream'});
+  }
+  async function read(file,pass){
+    if(file.size>max||file.size<=48) throw Error('Boyut geçersiz.');
+    const buf=new Uint8Array(await file.arrayBuffer());
+    if(!magic.every((v,i)=>buf[i]===v)) throw Error('Bu sürüm yalnız şifreli KYP1 arşivi açar.');
+    const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:buf.slice(20,32),additionalData:magic},await key(pass,buf.slice(4,20)),buf.slice(32));
+    return JSON.parse(new TextDecoder().decode(raw),(k,v)=>{
+      if(['__proto__','prototype','constructor'].includes(k)) throw Error('Geçersiz alan');
+      return v;
+    });
+  }
+  function ids(rows){
+    const seen=new Set();
+    if(!Array.isArray(rows)) throw Error('Kayıt listesi gerekli.');
+    for(const row of rows){
+      if(!row||typeof row.id!=='string'||!row.id.trim()||seen.has(row.id)) throw Error('Kayıt kimliği hatalı.');
+      seen.add(row.id);
+    }
+    return seen;
+  }
+  function password(create){
+    return new Promise(resolve=>{
+      const dialog=document.createElement('dialog');
+      dialog.innerHTML='<form method="dialog" style="display:grid;gap:12px;max-width:360px"><strong>Şifreli klinik yedek</strong><span>Parola unutulursa yedek kurtarılamaz. Kurumun güvenli parola kasasını kullanın.</span><label>Yedek parolası <input autocomplete="off" required minlength="14" type="password"></label>'+(create?'<label>Tekrar <input autocomplete="off" required minlength="14" type="password"></label>':'')+'<output role="alert"></output><button type="submit">Devam et</button><button type="button">Vazgeç</button></form>';
+      document.body.append(dialog);
+      const [one,two]=dialog.querySelectorAll('input');
+      dialog.querySelector('[type=button]').onclick=()=>dialog.close();
+      dialog.querySelector('form').onsubmit=e=>{
+        e.preventDefault();
+        if(two&&two.value!==one.value){dialog.querySelector('output').textContent='Parolalar eşleşmiyor.';return}
+        dialog.close('ok');
+      };
+      dialog.onclose=()=>{const result=dialog.returnValue==='ok'?one.value:null;dialog.remove();resolve(result)};
+      dialog.showModal();
+    });
+  }
+  return {seal,read,password,ids};
+})();
   const D = window.DR, $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const AUT = 'Prof. Dr. Ekrem Kara · Prof. Dr. Tuncay Şahutoğlu', VER = '0.8.3', VDATE = '16.11.2026', KEY = 'diyaliz-rehberi-v1';
@@ -299,9 +351,9 @@
     const nv = S.patients.reduce((a, p) => a + Object.keys(p.visits || {}).length, 0);
     return `<header><div class="eyebrow">Genel</div><h1>Veri ve yedek</h1><p class="lede">${byMod('HD').length} HD ve ${byMod('PD').length} PD hastası, ${nv} aylık vizit kaydı. Veriler yalnız bu cihazın tarayıcı belleğinde tutulur; hiçbir yere gönderilmez.</p></header>
       ${storageOK ? '' : '<p class="note warn">Bu ortamda cihaz belleğine yazılamıyor. Verileri dosya olarak yedekleyin.</p>'}
-      <section class="calc"><header><b>Dışa aktar</b><span>Excel ve yedek dosyası cihazda oluşturulur</span></header><div class="cbody"><div class="row"><button class="btn pri" data-act="expAll">Tüm veriyi Excel’e aktar</button><button class="btn" data-act="backup">Yedek dosyası al (.json)</button></div>
+      <section class="calc"><header><b>Dışa aktar</b><span>Excel ve yedek dosyası cihazda oluşturulur</span></header><div class="cbody"><div class="row"><button class="btn pri" data-act="expAll">Tüm veriyi Excel’e aktar</button><button class="btn" data-act="backup">Şifreli yedek (.kyp)</button></div>
         <p class="cap">Excel dosyası: Hastalar, HD vizitleri, PD vizitleri (her satır bir hasta-ay; girilen ve hesaplanan değerler), Öneriler ve hekim kararları. Tek hastanın aylık PDF özeti hasta sayfasındaki “PDF / Excel” düğmesindedir.</p></div></section>
-      <section class="calc"><header><b>Yedekten yükle</b><span>Cihaz değişikliği veya tarayıcı verisi silinmesi için</span></header><div class="cbody"><div class="row"><input type="file" id="rfile" accept=".json,application/json"><button class="btn" data-act="restore">Yükle</button></div><p class="cap">Yükleme, bu cihazdaki mevcut kaydın yerine geçer. Tarayıcı verileri temizlenirse kayıtlar silinir; düzenli yedek alınması önerilir.</p></div></section>
+      <section class="calc"><header><b>Yedekten yükle</b><span>Cihaz değişikliği veya tarayıcı verisi silinmesi için</span></header><div class="cbody"><div class="row"><input type="file" id="rfile" accept=".kyp"><button class="btn" data-act="restore">Yükle</button></div><p class="cap">Yalnız boş hedefte ve tek sekmede açın. Eski JSON yedekleri desteklenmez. Excel ve cihaz kayıtları şifreli yedek kapsamı dışındadır. Tarayıcı verileri temizlenirse kayıtlar silinir; düzenli yedek alınması önerilir.</p></div></section>
       <section class="calc"><header><b>Örnek veri ve sıfırlama</b><span>Uygulamayı tanımak için kurgusal hastalar</span></header><div class="cbody"><div class="row"><button class="btn" data-act="demo">Örnek hastaları ekle (2 HD, 2 PD)</button><button class="btn danger" data-act="wipe" style="margin-left:auto">Tüm veriyi sil</button></div></div></section>
       <p class="note">KVKK: Hasta kodu alanına ad-soyad veya kimlik numarası yazmayın. Dışa aktarılan dosyalar kişisel sağlık verisi içerebilir; kurum kurallarına göre saklayın.</p>`;
   }
@@ -427,9 +479,33 @@
     else if (act === 'pdel') { if (!arm(b)) return; const q = getP(b.dataset.id); S.patients = S.patients.filter(x => x !== q); save(); go('list/' + q.mod); }
     else if (act === 'expAll') { if (!S.patients.length) { DA.toast('Aktarılacak kayıt yok'); return; } saveBytes(DA.sheets(allSheets()), stampName('DiyalizRehberi_TumVeri', 'xlsx'), XLSX); }
     else if (act === 'expRules') saveBytes(DA.sheets(ruleSheets()), stampName('DiyalizRehberi_KuralTablosu', 'xlsx'), XLSX);
-    else if (act === 'backup') saveBytes(new TextEncoder().encode(JSON.stringify({ app: 'DiyalizRehberi', v: 1, t: new Date().toISOString(), data: S })), stampName('DiyalizRehberi_Yedek', 'json'), 'application/json');
-    else if (act === 'restore') { const f = ($('#rfile').files || [])[0]; if (!f) { DA.toast('Önce yedek dosyasını seçin'); return; } if (!arm(b, 'Mevcut kayıt değişecek. Yeniden basın')) return;
-      const r = new FileReader(); r.onload = () => { try { const j = JSON.parse(r.result), d = j.data || j; if (!d || !Array.isArray(d.patients)) throw 0; S = { patients: d.patients.filter(x => x && x.id && (x.mod === 'HD' || x.mod === 'PD')).map(x => { x.visits = x.visits || {}; return x; }) }; save(); DA.toast(S.patients.length + ' hasta yüklendi'); go('veri'); } catch (err) { DA.toast('Dosya okunamadı: geçerli bir yedek değil'); } }; r.readAsText(f); }
+    else if (act === 'backup'||act === 'restore') {
+      void (async()=>{
+        try{
+          const create=act==='backup', file=create?null:$('#rfile').files[0];
+          if(!create&&!file){DA.toast('Şifreli yedek seçin');return}
+          const pass=await archive.password(create);if(!pass)return;
+          const d=create?{app:'hd-clinical',v:1,data:S}:await archive.read(file,pass);
+          if(d.app!=='hd-clinical'||d.v!==1)throw Error();
+          archive.ids(d.data.patients);
+          if(d.data.patients.some(p=>!['HD','PD'].includes(p.mod)||!p.visits||typeof p.visits!=='object'||Array.isArray(p.visits)))throw Error();
+          if(create){
+            const blob=await archive.seal(d,pass);
+            saveBytes(new Uint8Array(await blob.arrayBuffer()),stampName('Diyaliz_Yedek','kyp'),'application/octet-stream');
+            return;
+          }
+          if(!confirm(d.data.patients.length+' kayıt boş hedefe yüklensin mi?'))return;
+          const current=localStorage.getItem(KEY);
+          if(S.patients.length||(current&&JSON.parse(current).patients.length!==0))throw Error();
+          const next={patients:d.data.patients};
+          localStorage.setItem(KEY,JSON.stringify(next));
+          clearTimeout(saveT);S=next;go('veri');DA.toast('Aktarım tamamlandı.');
+        }catch{DA.toast('İşlem tamamlanamadı. Dosya, parola, depolama ve hedefi denetleyin.')}
+      })();
+    }
+
+
+
     else if (act === 'demo') { demo(); DA.toast('Örnek hastalar eklendi'); go('home'); }
     else if (act === 'wipe') { if (!arm(b)) return; S = { patients: [] }; save(); go('veri'); }
     else if (act === 'yjump') { const el = document.getElementById(b.dataset.id); if (el) { el.open = true; el.scrollIntoView({ block: 'start', behavior: 'smooth' }); if (window.RTEU) RTEU.focus(el); } }
