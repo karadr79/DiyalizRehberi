@@ -141,7 +141,7 @@
   function viewList(m) {
     const ps = byMod(m);
     const cards = ps.map(p => { const a = lastAy(p), ev = a ? D.evaluate(p, a) : null, nb = ev ? ev.recs.filter(r => r.s === 'bad').length : 0, nw = ev ? ev.recs.filter(r => r.s === 'warn').length : 0;
-      return `<button class="mod" data-go="p/${p.id}"><b>${esc(p.kod || 'Kodsuz')}<span class="yr">${a ? ayKisa(a) : 'vizit yok'}</span></b><span>${[p.cins, p.dogum ? (new Date().getFullYear() - D.num(p.dogum)) + ' yaş' : '', ev && ev.c.ktv != null ? 'Kt/V ' + D.tr(ev.c.ktv, 2) : ''].filter(Boolean).join(' · ') || '—'}</span>
+      return `<button class="mod" data-go="p/${p.id}"><b>${esc(p.kod || 'Kodsuz')}<span class="yr">${a ? ayKisa(a) : 'vizit yok'}</span></b><span>${[esc(p.cins), p.dogum ? (new Date().getFullYear() - D.num(p.dogum)) + ' yaş' : '', ev && ev.c.ktv != null ? 'Kt/V ' + D.tr(ev.c.ktv, 2) : ''].filter(Boolean).join(' · ') || '—'}</span>
         <span>${nb ? `<span class="pill bad">${nb} öncelikli</span> ` : ''}${nw ? `<span class="pill warn">${nw} uyarı</span>` : ''}${ev && !nb && !nw && ev.any ? '<span class="pill ok">Uyarı yok</span>' : ''}</span></button>`; }).join('');
     return `<header><div class="eyebrow">${MODN[m]}</div><h1>${m} hastaları</h1><p class="lede">Hasta seçerek aylık vizit kaydını açın. Kayıtlar yalnız bu cihazda tutulur.</p></header>
       <div class="row"><button class="btn pri" data-go="yeni/${m}">+ Yeni ${m} hastası</button><button class="btn" data-go="ozet/${m}">Ünite göstergeleri</button></div>
@@ -170,7 +170,7 @@
     const ms = D.sortedMonths(p); if (!ay || !p.visits[ay]) ay = ms[ms.length - 1] || null; tab = tab || 'vizit'; cur.p = p; cur.ay = ay;
     const yas = p.dogum ? (new Date().getFullYear() - D.num(p.dogum)) + ' yaş' : '', vint = D.aylar(p.basla, nowAy());
     const head = `<header><div class="eyebrow"><button class="btn sm" data-go="list/${p.mod}">← ${p.mod} hastaları</button></div><h1>${esc(p.kod || 'Kodsuz')}</h1>
-      <p class="lede">${[MODN[p.mod], p.cins, yas, p.boy ? p.boy + ' cm' : '', vint != null ? 'diyalizin ' + vint + '. ayı' : '', p.dm === 'Var' ? 'DM' : ''].filter(Boolean).join(' · ')}</p></header>`;
+      <p class="lede">${[MODN[p.mod], esc(p.cins), yas, p.boy ? esc(p.boy) + ' cm' : '', vint != null ? 'diyalizin ' + vint + '. ayı' : '', p.dm === 'Var' ? 'DM' : ''].filter(Boolean).join(' · ')}</p></header>`;
     const months = `<div class="months noprint">${ms.map(m => `<button class="rt-chip" data-go="p/${p.id}/${m}/${tab}" aria-current="${m === ay}">${ayKisa(m)}</button>`).join('')}
       <span class="row" style="margin-left:auto"><input type="month" id="newAy" value="${nowAy()}" aria-label="Eklenecek ay" style="border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:var(--surface);min-height:36px"><button class="btn sm pri" data-act="addAy">Ay ekle</button></span></div>`;
     const tabs = `<div class="tabs noprint" role="tablist">${[['vizit', 'Aylık vizit'], ['egilim', 'Eğilim'], ['takvim', 'Tetkik takvimi'], ['bilgi', 'Hasta bilgileri']].map(t => `<button role="tab" aria-selected="${tab === t[0]}" data-go="${t[0] === 'bilgi' ? 'yeni/' + p.mod + '/' + p.id : 'p/' + p.id + '/' + (ay || '-') + '/' + t[0]}">${t[1]}</button>`).join('')}</div>`;
@@ -429,7 +429,10 @@
     else if (act === 'expRules') saveBytes(DA.sheets(ruleSheets()), stampName('DiyalizRehberi_KuralTablosu', 'xlsx'), XLSX);
     else if (act === 'backup') saveBytes(new TextEncoder().encode(JSON.stringify({ app: 'DiyalizRehberi', v: 1, t: new Date().toISOString(), data: S })), stampName('DiyalizRehberi_Yedek', 'json'), 'application/json');
     else if (act === 'restore') { const f = ($('#rfile').files || [])[0]; if (!f) { DA.toast('Önce yedek dosyasını seçin'); return; } if (!arm(b, 'Mevcut kayıt değişecek. Yeniden basın')) return;
-      const r = new FileReader(); r.onload = () => { try { const j = JSON.parse(r.result), d = j.data || j; if (!d || !Array.isArray(d.patients)) throw 0; S = { patients: d.patients.filter(x => x && /^[\w.:-]{1,80}$/.test(String(x.id)) && (x.mod === 'HD' || x.mod === 'PD')).map(x => { x.visits = x.visits || {}; return x; }) }; save(); DA.toast(S.patients.length + ' hasta yüklendi'); go('veri'); } catch (err) { DA.toast('Dosya okunamadı: geçerli bir yedek değil'); } }; r.readAsText(f); }
+      const r = new FileReader(); r.onload = () => { try { const j = JSON.parse(r.result), d = j.data || j; if (!d || !Array.isArray(d.patients)) throw 0; const uy = x => x && /^[\w.:-]{1,80}$/.test(String(x.id)) && (x.mod === 'HD' || x.mod === 'PD') && (!x.visits || typeof x.visits === 'object' && Object.keys(x.visits).every(k => /^\d{4}-\d{2}$/.test(k) && x.visits[k] && typeof x.visits[k] === 'object'));
+        const kt = d.patients.findIndex(x => !uy(x)); if (kt >= 0) { DA.toast('Yedek bozuk: ' + (kt + 1) + '. kayıt geçersiz. Hiçbir kayıt değiştirilmedi.'); return; }
+        if (S.patients.length) saveBytes(new TextEncoder().encode(JSON.stringify({ app: 'DiyalizRehberi', v: 1, t: new Date().toISOString(), data: S })), stampName('DiyalizRehberi_DegisimOncesi', 'json'), 'application/json');
+        S = { patients: d.patients.map(x => { x.visits = x.visits || {}; return x; }) }; save(); DA.toast(S.patients.length + ' hasta yüklendi'); go('veri'); } catch (err) { DA.toast('Dosya okunamadı: geçerli bir yedek değil'); } }; r.readAsText(f); }
     else if (act === 'demo') { demo(); DA.toast('Örnek hastalar eklendi'); go('home'); }
     else if (act === 'wipe') { if (!arm(b)) return; S = { patients: [] }; save(); go('veri'); }
     else if (act === 'yjump') { const el = document.getElementById(b.dataset.id); if (el) { el.open = true; el.scrollIntoView({ block: 'start', behavior: 'smooth' }); if (window.RTEU) RTEU.focus(el); } }
